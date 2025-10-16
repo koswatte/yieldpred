@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Rice Yield Predictor</title>
+<meta name="theme-color" content="#1b5e8a">
+<style>
+  :root{
+    --brand:#1b5e8a; /* ArcGIS blue-ish */
+    --brand-2:#0079c1;
+    --bg:#f7f8fa;
+    --panel:#ffffff;
+    --text:#243040;
+    --muted:#6b7a90;
+    --warn:#b00020;
+    --ok:#126e3c;
+    --shadow: 0 8px 24px rgba(0,0,0,.08);
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0f141a;
+      --panel:#111820;
+      --text:#e6edf3;
+      --muted:#9fb3c8;
+      --shadow: 0 8px 24px rgba(0,0,0,.35);
+    }
+  }
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .card{
+    width: min(560px, 94vw);
+    background:var(--panel);
+    box-shadow:var(--shadow);
+    border-radius:var(--radius);
+    padding:22px 22px 18px;
+  }
+  h1{font-size:1.25rem;margin:0 0 6px}
+  p.sub{margin:0 0 18px;color:var(--muted);font-size:.95rem}
+  label{display:block;margin:.6rem 0 .25rem;font-weight:600}
+  input[type="text"], input[type="date"], input[type="url"]{
+    width:100%;padding:10px 12px;border:1px solid #ccd6e0;border-radius:10px;
+    background:transparent;color:inherit;outline:none;
+  }
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  button{
+    appearance:none;border:0;border-radius:12px;padding:10px 14px;
+    background:linear-gradient(180deg,var(--brand),var(--brand-2));
+    color:#fff;font-weight:700;cursor:pointer;box-shadow:0 6px 16px rgba(0,121,193,.25);
+  }
+  button.secondary{background:#e7eef5;color:#15314b}
+  button:disabled{opacity:.6;cursor:not-allowed}
+  .actions{display:flex;gap:10px;margin-top:14px}
+  .result{
+    margin-top:14px;padding:12px;border-radius:12px;background:#edf7f1;color:var(--ok);
+    font-weight:700;display:none;
+  }
+  .error{
+    margin-top:14px;padding:12px;border-radius:12px;background:#ffeff1;color:var(--warn);
+    font-weight:600;display:none;
+  }
+  .muted{color:var(--muted);font-size:.9rem}
+  .footer{margin-top:10px;display:flex;justify-content:space-between;align-items:center}
+  .spinner{display:inline-block;width:18px;height:18px;border:3px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin 1s linear infinite;margin-left:8px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .grid{display:grid;gap:12px}
+</style>
+</head>
+<body>
+  <main class="card" role="main">
+    <h1>Rice Yield Predictor</h1>
+    <p class="sub">Enter a field ID and sowing date. This page calls your secure prediction API.</p>
+
+    <div class="grid">
+      <div class="row">
+        <div>
+          <label for="fid">Field ID</label>
+          <input type="text" id="fid" placeholder="e.g., 123" inputmode="numeric" autocomplete="off" />
+        </div>
+        <div>
+          <label for="sowDate">Sowing Date</label>
+          <input type="date" id="sowDate" />
+        </div>
+      </div>
+
+      <details>
+        <summary class="muted">Advanced (API URL & Token)</summary>
+        <div class="row">
+          <div>
+            <label for="apiUrl">API URL (must end with /predict)</label>
+            <input type="url" id="apiUrl" placeholder="https://YOUR-API/predict" />
+          </div>
+          <div>
+            <label for="token">Bearer Token</label>
+            <input type="text" id="token" placeholder="secret token" autocomplete="off" />
+          </div>
+        </div>
+      </details>
+
+      <div class="actions">
+        <button id="btnPing" class="secondary" type="button">Test API</button>
+        <button id="btnPredict" type="button">Predict</button>
+      </div>
+
+      <div id="result" class="result" role="status" aria-live="polite"></div>
+      <div id="error" class="error" role="alert"></div>
+
+      <div class="footer">
+        <span class="muted">Works in ArcGIS Online via the Embed widget.</span>
+        <a class="muted" href="#" id="helpLink" target="_blank" rel="noopener">Docs</a>
+      </div>
+    </div>
+  </main>
+
+<script>
+(function(){
+  // --- Configuration defaults ---
+  const defaults = {
+    API_URL: "",  // e.g., "https://your-host.run.app/predict"
+    TOKEN: ""     // e.g., "abc123"
+  };
+
+  // Read from URL params to prefill values (useful when embedding with FID param)
+  const params = new URLSearchParams(location.search);
+  const byId = (id) => document.getElementById(id);
+  const el = {
+    fid: byId("fid"),
+    sow: byId("sowDate"),
+    api: byId("apiUrl"),
+    tok: byId("token"),
+    btnPing: byId("btnPing"),
+    btnPredict: byId("btnPredict"),
+    result: byId("result"),
+    error: byId("error"),
+    helpLink: byId("helpLink")
+  };
+
+  // Prefill from query params (FID, SowDate, api, token)
+  if (params.get("FID")) el.fid.value = params.get("FID");
+  if (params.get("SowDate")) el.sow.value = params.get("SowDate");
+  if (params.get("api")) el.api.value = params.get("api");
+  if (params.get("token")) el.tok.value = params.get("token");
+
+  // Also prefill from defaults if not provided via URL
+  if (!el.api.value && defaults.API_URL) el.api.value = defaults.API_URL;
+  if (!el.tok.value && defaults.TOKEN) el.tok.value = defaults.TOKEN;
+
+  // Helper: show/hide messages
+  const show = (node, msg) => { node.style.display='block'; node.textContent = msg; };
+  const hide = (node) => { node.style.display='none'; node.textContent=''; };
+
+  // Helper: sanitize and ensure /predict present
+  const getPredictUrl = () => {
+    let u = (el.api.value || "").trim();
+    if (!u) throw new Error("Please set API URL (must include /predict).");
+    try {
+      const url = new URL(u);
+      // If user pasted base, force /predict
+      if (!/\/predict\/?$/i.test(url.pathname)) url.pathname = "/predict";
+      return url.toString();
+    } catch {
+      throw new Error("Invalid API URL.");
+    }
+  };
+
+  const getToken = () => (el.tok.value || "").trim();
+  const getFID = () => (el.fid.value || "").trim();
+
+  const toISO = (s) => {
+    // input type="date" returns 'YYYY-MM-DD' already
+    if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error("Pick a valid sowing date.");
+    return s;
+  };
+
+  const withBusy = async (button, fn) => {
+    const label = button.textContent;
+    button.disabled = true;
+    button.innerHTML = label + '<span class="spinner" aria-hidden="true"></span>';
+    try { return await fn(); }
+    finally {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  };
+
+  // --- Ping (GET /health) ---
+  el.btnPing.addEventListener("click", () => withBusy(el.btnPing, async () => {
+    hide(el.result); hide(el.error);
+    const base = new URL(getPredictUrl());
+    base.pathname = base.pathname.replace(/\/predict\/?$/i, "/health");
+    const healthUrl = base.toString();
+    try {
+      const r = await fetch(healthUrl, {
+        method: "GET",
+        mode: "cors",
+        cache: "no-store",
+        headers: { "ngrok-skip-browser-warning": "any" }
+      });
+      const t = await r.text();
+      if (!r.ok) throw new Error(t || r.statusText);
+      show(el.result, `Ping OK (${r.status}): ${t}`);
+    } catch (e) {
+      show(el.error, "Ping error: " + (e.message || e));
+    }
+  }));
+
+  // --- Predict (POST /predict) ---
+  el.btnPredict.addEventListener("click", () => withBusy(el.btnPredict, async () => {
+    hide(el.result); hide(el.error);
+    const url = getPredictUrl();
+    const token = getToken();
+    const fid = getFID();
+    const sow = toISO(el.sow.value);
+
+    if (!fid) { show(el.error, "Please enter Field ID."); return; }
+    if (!token) { show(el.error, "Please enter Bearer token."); return; }
+
+    try {
+      const resp = await fetch(url, {
+        method: "POST",
+        mode: "cors",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`,
+          "ngrok-skip-browser-warning": "any"
+        },
+        body: JSON.stringify({ FID: fid, SowDate: sow })
+      });
+      const text = await resp.text();
+      let data;
+      try { data = JSON.parse(text); } catch {}
+      if (!resp.ok) throw new Error((data && (data.error || data.message)) || text || resp.statusText);
+
+      const val = Number(data && data.YieldPred);
+      if (!isFinite(val)) throw new Error("Prediction returned no numeric value.");
+      show(el.result, `Predicted Yield: ${val.toFixed(2)}`);
+    } catch (e) {
+      show(el.error, "Error: " + (e.message || e));
+    }
+  }));
+
+  // Helpful link
+  el.helpLink.href = "https://experience.arcgis.com/";
+})();
+</script>
+</body>
+</html>
